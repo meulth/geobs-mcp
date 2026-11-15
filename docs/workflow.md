@@ -39,7 +39,18 @@ remain supported without a point lookup.
 
 ## Radius and answer contract
 
-Circle mode loads one bounded page of at most 25 box candidates, calculates horizontal
+For a larger candidate basis, set `maxPages` to at most `5` on
+`query_features_ogc`. Default `1` preserves single-page requests. Multiple-page
+queries load at most 25 candidates per page and 125 total, within a shared
+15-second deadline and an 8-MB feature-response budget. The final `limit`
+remains 1–25; all loaded Point candidates are filtered and sorted together.
+Report `pagination.pagesFetched`, `stopReason`, per-page `sources` and
+`coverage`. A later-page error or budget stop is not a complete nearest list.
+Concurrent upstream changes can cause omissions or duplicates: pages are live
+reads, not a consistent snapshot. Explicit property and OEREB lookups do not
+automatically opt into feature pagination.
+
+Circle mode loads bounded pages of box candidates, calculates horizontal
 LV95 distances, includes the circle boundary, excludes box corners, sorts by unrounded
 distance, then applies the requested result limit. It accepts only valid Point geometries;
 unsupported/missing geometry or a contradictory CRS fails explicitly. A missing CRS header

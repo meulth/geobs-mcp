@@ -7,6 +7,7 @@ import {
 import { GeoBsError } from "../errors";
 import { fetchJson, type FetchLike } from "../http";
 import { catalogStatus, type CatalogReader } from "../catalog";
+import { loadFeaturePages, type FeaturePagination } from "./featurePages";
 import type { z } from "zod";
 import {
   bboxSchema, collectionIdSchema, outputPropertiesSchema,
@@ -41,7 +42,7 @@ interface CollectionList {
   collections?: OgcCollection[];
 }
 
-interface FeatureCollection {
+export interface FeatureCollection {
   type?: string;
   features?: GeoJsonFeature[];
   numberMatched?: number | null;
@@ -57,6 +58,7 @@ export interface FeatureQuery {
   bboxEpsg?: SupportedEpsg;
   outputEpsg?: SupportedEpsg;
   limit?: number;
+  maxPages?: number;
   properties?: string[];
   filters?: PropertyFilter[];
 }
@@ -68,6 +70,7 @@ export interface FeatureQueryResult {
   evidence?: {
     url: string; retrievedAt: string; responseCrs: string | null;
     rawCount: number; locallyTruncated: boolean; hasNext: boolean;
+    pagination?: FeaturePagination;
   };
 }
 
@@ -149,7 +152,7 @@ export class OgcFeaturesClient {
     return response.data.collections;
   }
 
-  async getCollection(id: string): Promise<OgcCollection> {
+  async getCollection(id: string, timeoutMs = LIMITS.timeoutMs): Promise<OgcCollection> {
     id = validateCollectionId(id);
     const url = new URL(
       `${API_URLS.ogcFeatures}/collections/${encodeURIComponent(id)}`
@@ -157,6 +160,7 @@ export class OgcFeaturesClient {
     url.searchParams.set("f", "json");
     const response = await fetchJson<OgcCollection>(url, {
       fetcher: this.fetcher,
+      timeoutMs,
       notFoundCode: "COLLECTION_NOT_FOUND"
     });
     if (!response.data?.id) {
@@ -173,7 +177,12 @@ export class OgcFeaturesClient {
     query: FeatureQuery
   ): Promise<FeatureQueryResult> {
     collectionId = validateCollectionId(collectionId);
-    const collection = await this.getCollection(collectionId);
+    const maxPages = query.maxPages ?? 1;
+    if (!Number.isInteger(maxPages) || maxPages < 1 || maxPages > LIMITS.maxFeaturePages) {
+      throw new GeoBsError("INVALID_INPUT", "maxPages must be an integer from 1 to 5.");
+    }
+    const deadline = performance.now() + LIMITS.timeoutMs;
+    const collection = await this.getCollection(collectionId, LIMITS.timeoutMs);
     const bboxEpsg = query.bboxEpsg ?? 2056;
     const outputEpsg = query.outputEpsg ?? bboxEpsg;
     const supported = new Set(collection.crs ?? []);
@@ -184,7 +193,7 @@ export class OgcFeaturesClient {
       );
     }
 
-    const limit = Math.max(
+    const limit = maxPages > 1 ? LIMITS.maxFeatures : Math.max(
       1,
       Math.min(LIMITS.maxFeatures, Math.trunc(query.limit ?? 10))
     );
@@ -237,25 +246,7 @@ export class OgcFeaturesClient {
       url.searchParams.append(property, value);
     }
 
-    const response = await fetchJson<FeatureCollection>(url, {
-      fetcher: this.fetcher,
-      headers: { accept: "application/geo+json" },
-      maxBytes: 5_000_000
-    });
-    if (!Array.isArray(response.data.features)) {
-      throw new GeoBsError(
-        "INVALID_UPSTREAM_RESPONSE",
-        "The OGC feature response is invalid."
-      );
-    }
-    const evidence = {
-      url: url.href, retrievedAt: new Date().toISOString(),
-      responseCrs: response.headers.get("content-crs"),
-      rawCount: response.data.features.length,
-      locallyTruncated: response.data.features.length > limit,
-      hasNext: (response.data.links ?? []).some(link => link.rel === "next")
-    };
-    response.data.features = response.data.features.slice(0, limit);
-    return { collection, featureCollection: response.data, outputEpsg, evidence };
+    const pages = await loadFeaturePages(url, maxPages, deadline, this.fetcher);
+    return { collection, ...pages, outputEpsg };
   }
 }

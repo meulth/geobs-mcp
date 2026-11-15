@@ -19,6 +19,7 @@ const queryFeaturesShape = {
   bboxEpsg: epsgSchema.default(2056),
   outputEpsg: epsgSchema.optional(),
   limit: z.number().int().min(1).max(LIMITS.maxFeatures).default(10),
+  maxPages: z.number().int().min(1).max(LIMITS.maxFeaturePages).default(1).describe("Candidate pages to load, 1–5 (default 1), at most 25 candidates per page. Use up to 5 when a larger candidate basis matters. Shared 15-second and 8-MB budgets; never guarantees complete results. limit still controls the final 1–25 results."),
   properties: outputPropertiesSchema.optional(),
   filters: propertyFiltersSchema.optional(),
   includeGeometry: z.boolean().default(true)
@@ -34,7 +35,9 @@ const queryFeaturesOutputShape = {
     distanceMeters: z.number().optional().describe("Server-calculated horizontal distance; only present for circle mode.") }).catchall(z.json())),
   coverage: z.object({ complete: z.boolean(), candidatesComplete: z.boolean(), reasons: z.array(z.string()) }).catchall(z.json()),
   spatial: z.object({ mode: z.enum(["bbox", "circle"]) }).catchall(z.json()),
-  warnings: z.array(z.string())
+  warnings: z.array(z.string()),
+  pagination: z.object({ pagesFetched: z.number().int(), maxPages: z.number().int(), stopReason: z.string(),
+    terminalReached: z.boolean(), reasons: z.array(z.string()) }).catchall(z.json()).optional()
 };
 
 export async function queryFeatures(
@@ -77,6 +80,7 @@ export async function queryFeatures(
     bboxEpsg,
     outputEpsg: parsed.outputEpsg ?? bboxEpsg,
     limit: circle ? LIMITS.maxFeatures : parsed.limit,
+    maxPages: parsed.maxPages,
     properties: parsed.properties,
     filters: parsed.filters
   });
@@ -88,7 +92,7 @@ export async function queryFeatures(
   }
   const coverage = candidateCoverage(result);
   const measured = circle ? withinRadius(features, parsed.point!, parsed.point!.radius!) : undefined;
-  const selected = measured ? measured.slice(0, parsed.limit) : features.map(feature => ({ feature, distanceMeters: undefined }));
+  const selected = measured ? measured.slice(0, parsed.limit) : features.slice(0, parsed.limit).map(feature => ({ feature, distanceMeters: undefined }));
   const matchesInCandidates = measured?.length ?? features.length;
   const reasons = [...coverage.reasons];
   if (selected.length < matchesInCandidates) reasons.push("result_limit");
@@ -98,6 +102,7 @@ export async function queryFeatures(
   if (!coverage.complete) warnings.push("Candidate coverage is incomplete or unknown; missing features may be closer. No complete or globally nearest list is established.");
   if (parsed.filters?.length) warnings.push("Coverage applies ONLY to the echoed property filters. Complete filtered subsets do not prove complete unfiltered coverage; other, missing or null property values may exist.");
   if (circle && !result.evidence?.responseCrs) warnings.push("CRS_HEADER_MISSING: EPSG:2056 is advertised and explicitly requested, but the upstream did not confirm it in a response header.");
+  if (parsed.maxPages > 1) warnings.push("Pages are live reads, not a transactional snapshot. Concurrent upstream changes can cause missing or duplicate features even when counts agree.");
   const mapped = {
     collection: {
       id: result.collection.id,
@@ -118,6 +123,7 @@ export async function queryFeatures(
       crsEvidence: result.evidence?.responseCrs ? "response_header" : "requested_and_advertised_header_absent",
       matchesInCandidates, sortedBy: circle ? "distanceMeters_ascending" : null },
     query: { collectionId: parsed.collectionId, filters: parsed.filters ?? [] },
+    pagination: result.evidence?.pagination,
     coverage: { ...coverage, complete: coverage.complete && reasons.length === 0,
       candidatesComplete: coverage.complete, reasons,
       scope: parsed.filters?.length ? "selected_geometry_AND_property_filters_only"
@@ -139,9 +145,11 @@ export async function queryFeatures(
 }
 
 function summarize(output: { numberReturned: number; collection: { id: string }; source: unknown;
+  pagination?: { pagesFetched: number; maxPages: number; stopReason: string };
   spatial: { mode: string }; coverage: { complete: boolean; reasons: string[]; scope: string } }): string {
   return `Returned ${output.numberReturned} ${output.spatial.mode} feature(s) from ${output.collection.id}. ` +
-    `Complete for this query: ${output.coverage.complete}${output.coverage.reasons.length ? ` (${output.coverage.reasons.join(", ")})` : ""}; scope: ${output.coverage.scope}.` + sourceSummary(output.source);
+    `Complete for this query: ${output.coverage.complete}${output.coverage.reasons.length ? ` (${output.coverage.reasons.join(", ")})` : ""}; scope: ${output.coverage.scope}.` +
+    (output.pagination ? ` Pages loaded: ${output.pagination.pagesFetched}/${output.pagination.maxPages}; stop: ${output.pagination.stopReason}.` : "") + sourceSummary(output.source);
 }
 
 export function registerQueryFeatures(server: McpServer, client: OgcFeaturesClient) {
@@ -149,7 +157,7 @@ export function registerQueryFeatures(server: McpServer, client: OgcFeaturesClie
     name: "query_features_ogc",
     title: "Query GeoBS features",
     description:
-      "Query live features by exact discovered collection ID. For air-line distances of Point features use spatialMode=circle, point with explicit radius in meters, EPSG:2056; server filters and sorts up to 25 candidates and returns distanceMeters. Copy the previous center exactly for follow-ups. Default bbox is ONLY box candidates, including polygon queries. Cite source and unknown dataUpdatedAt; obey coverage.complete, reasons and warnings. Counts alone do not establish greenery, service quality or an area ranking. Clarify place, radius and comparison criteria before querying. Supports selected properties and five exact filters; no arbitrary URLs.",
+      "Query live features by exact discovered collection ID. For air-line distances of Point features use spatialMode=circle, explicit radius in meters, EPSG:2056. maxPages defaults to 1; request up to 5 for a larger candidate basis (up to 125 candidates, shared 15s/8MB budget). All loaded candidates are filtered and distance-sorted before final limit (1–25). Copy the previous center exactly. Default bbox is ONLY box candidates, including polygon queries. Cite source, per-page pagination.sources and unknown dataUpdatedAt; obey coverage, pagination.stopReason and warnings. Budget stops or partial pages never establish globally nearest/complete results. Pages are not a snapshot. Counts alone do not establish greenery, service quality or area rankings. Clarify place, radius and comparison criteria. Supports selected properties and five exact filters; no arbitrary URLs.",
     inputSchema: queryFeaturesShape,
     example: { collectionId: "ch.bs.strassennamen_stna", bbox: [2611200, 1266500, 2611400, 1266700], bboxEpsg: 2056, limit: 3 },
     outputSchema: queryFeaturesOutputShape,

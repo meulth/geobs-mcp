@@ -34,7 +34,7 @@ establish an authenticated connection in ChatGPT or Claude.
 | --- | --- | --- |
 | `search_api_v2` | Search v2 | Resolve addresses, streets, places and supported identifiers to reusable geometry/coordinates. |
 | `get_dataset_stac` | STAC + WFS3 | Return metadata, assets, items and dynamically related feature collections. |
-| `query_features_ogc` | OGC API Features | Run bounded bbox or point/radius feature queries with controlled exact filters. |
+| `query_features_ogc` | OGC API Features | Run bounded bbox or point/radius queries with exact filters and optional controlled pagination. |
 | `get_property_info` | WFS3 + Grundstückinfo | Resolve a point to an E-GRID, then return parcel, building and land-cover information. |
 | `search_datasets_ogc` | Cached WFS3 catalog | Search topics, titles, descriptions and IDs; return exact layer IDs, inferred four-character STAC product IDs, match reasons and catalog age. |
 | `get_oereb_extract` | OEREB JSON + EGRID lookup | Return an official public-law restrictions extract for one E-GRID, optionally resolving an EPSG:2056 point first; ask for selection when several properties match. |
@@ -43,6 +43,15 @@ establish an authenticated connection in ChatGPT or Claude.
 See [OEREB extracts and property selection](docs/oereb.md) for inputs, extended PDF links and format/coverage limits.
 
 All tools advertise read-only, non-destructive, idempotent and closed-world annotations. Their inputs and structured outputs have JSON schemas.
+
+Feature queries accept `maxPages: 1–5` (default `1`). Opting into multiple pages
+loads up to 25 candidates per page, with a shared 15-second request deadline
+(including collection metadata) and an 8-MB feature-response budget. `limit`
+still selects the final 1–25 results. Circle queries filter and distance-sort
+all loaded candidates before applying that result limit. Inspect `pagination`
+for page sources, counts and the stop reason, and `coverage` for completeness.
+Budget stops and later-page failures yield explicitly incomplete results; live
+pages are not a transactional snapshot. No arbitrary next URLs are accepted.
 
 `search_api_v2` uses **GeoBS Search API v2**, at `/search/v2`.
 

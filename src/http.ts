@@ -21,6 +21,7 @@ export interface JsonRequestOptions {
 
 export interface JsonResponse<T> {
   data: T;
+  bytes: number;
   headers: Headers;
   status: number;
 }
@@ -69,7 +70,7 @@ function statusError(status: number, notFoundCode?: JsonRequestOptions["notFound
   );
 }
 
-async function readBoundedBody(response: Response, maxBytes: number, service: string): Promise<Uint8Array> {
+async function readBoundedBody(response: Response, maxBytes: number, service: string, signal: AbortSignal): Promise<Uint8Array> {
   const tooLarge = () => new GeoBsError(
     "RESPONSE_TOO_LARGE",
     `The ${service} API response exceeded the configured safety limit.`
@@ -82,11 +83,15 @@ async function readBoundedBody(response: Response, maxBytes: number, service: st
   if (!response.body) return new Uint8Array();
 
   const reader = response.body.getReader();
+  const cancel = () => { void reader.cancel().catch(() => {}); };
+  signal.addEventListener("abort", cancel, { once: true });
   const chunks: Uint8Array[] = [];
   let byteLength = 0;
   try {
     while (true) {
+      signal.throwIfAborted();
       const { done, value } = await reader.read();
+      signal.throwIfAborted();
       if (done) break;
       byteLength += value.byteLength;
       if (byteLength > maxBytes) {
@@ -96,6 +101,7 @@ async function readBoundedBody(response: Response, maxBytes: number, service: st
       chunks.push(value);
     }
   } finally {
+    signal.removeEventListener("abort", cancel);
     reader.releaseLock();
   }
 
@@ -145,6 +151,7 @@ export async function fetchJson<T>(
 
     status = response.status;
     if (!response.ok) {
+      await response.body?.cancel();
       throw statusError(response.status, options.notFoundCode, service);
     }
     if (options.service === "oereb") {
@@ -157,13 +164,15 @@ export async function fetchJson<T>(
       }
     }
 
-    const body = await readBoundedBody(response, options.maxBytes ?? LIMITS.maxJsonBytes, service);
+    const body = await readBoundedBody(response, options.maxBytes ?? LIMITS.maxJsonBytes, service, controller.signal);
+    controller.signal.throwIfAborted();
     responseBytes = body.byteLength;
 
     try {
       const text = new TextDecoder("utf-8", { fatal: true }).decode(body);
       return {
         data: JSON.parse(text) as T,
+        bytes: body.byteLength,
         headers: response.headers,
         status: response.status
       };

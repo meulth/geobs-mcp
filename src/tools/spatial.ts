@@ -1,13 +1,13 @@
 import type { FeatureQueryResult, GeoJsonFeature } from "../clients/ogcFeatures";
 import { GeoBsError } from "../errors";
 
-/** One bounded candidate page. A full page alone never proves truncation. */
+/** Bounded candidate pages. A full page alone never proves truncation. */
 export function candidateCoverage(result: FeatureQueryResult) {
   const kept = result.featureCollection.features?.length ?? 0;
   const raw = result.evidence?.rawCount ?? kept;
   const matched = result.featureCollection.numberMatched;
   const reported = result.featureCollection.numberReturned;
-  const reasons: string[] = [];
+  const reasons: string[] = [...(result.evidence?.pagination?.reasons ?? [])];
   if (result.evidence?.hasNext || result.featureCollection.links?.some(link => link.rel === "next")) reasons.push("next_page");
   if (result.evidence?.locallyTruncated) reasons.push("candidate_limit");
   if (typeof matched !== "number" || !Number.isSafeInteger(matched) || matched < 0) {

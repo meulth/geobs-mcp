@@ -16,6 +16,8 @@ export const LIMITS = {
   maxToolOutputBytes: 250_000,
   maxSearchResults: 20,
   maxFeatures: 25,
+  maxFeaturePages: 5,
+  maxFeatureBytes: 8_000_000,
   maxPropertyIds: 10,
   maxPropertyFilters: 5
 } as const;
