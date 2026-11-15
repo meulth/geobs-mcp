@@ -115,6 +115,10 @@ function routeFetch(url: URL): Response | undefined {
     });
   }
 
+  if (pathname === "/getegrid/json/") {
+    return jsonResponse({ GetEGRIDResponse: [{ egrid: "CH773573575017", number: "1017", identDN: "BSS100000000" }] });
+  }
+
   if (pathname === "/grundstueckinfo/v1/realestatesinformation") {
     const ids = searchParams.get("ids");
     return jsonResponse({

@@ -4,7 +4,8 @@ import { egridSchema, oerebPointSchema, oerebExtractUrl, OerebClient, type Json 
 import { GeoBsError } from "../errors";
 import { fitsToolOutput } from "../mcp/results";
 import { registerReadOnlyTool } from "../mcp/register";
-import { oerebChoices, type PropertyChoiceReader } from "./oerebChoices";
+import type { PropertyChoiceReader } from "./oerebChoices";
+import { propertyChoiceSchema, resolvePropertyPoint } from "./propertySelection";
 import { CANTONAL_SUPPLEMENT_NOTICE, OEREB_ANSWER_RULES } from "./oerebGuidance";
 
 const inputShape = {
@@ -16,11 +17,7 @@ const outputShape = {
   status: z.enum(["extract_available", "selection_required"]),
   resolvedFrom: z.record(z.string(), z.json()),
   candidates: z.array(z.record(z.string(), z.json())),
-  choices: z.array(z.object({
-    egrid: z.string(), propertyType: z.string().nullable(), section: z.string().nullable(),
-    parcelNumber: z.string(), numberingArea: z.string(), label: z.string(),
-    detailStatus: z.enum(["available", "unavailable"]), detailSource: z.record(z.string(), z.json()).nullable()
-  })).optional(),
+  choices: z.array(propertyChoiceSchema).optional(),
   egrid: z.string().optional(),
   response: z.record(z.string(), z.json()).optional(),
   source: z.object({ url: z.string(), retrievedAt: z.string() }),
@@ -46,13 +43,13 @@ export async function getOerebExtract(client: OerebClient, input: unknown, choic
   const resolvedFrom: Record<string, Json> = parsed.point
     ? { type: "point", point: parsed.point } : { type: "egrid" };
   if (parsed.point) {
-    const lookup = await client.findEgrids(parsed.point);
+    const lookup = await resolvePropertyPoint(client, parsed.point, choiceReader);
     candidates = lookup.candidates;
     resolvedFrom.lookupSource = { url: lookup.url, retrievedAt: new Date().toISOString() };
-    const egrids = [...new Set(lookup.candidates.map(candidate => candidate.egrid.toUpperCase()))];
+    const egrids = lookup.egrids;
     // Candidate order is not a relevance ranking. Duplicate IDs are not a choice.
     if (egrids.length > 1) {
-      const choices = await oerebChoices(lookup.candidates, parsed.point, choiceReader);
+      const choices = lookup.choices!;
       const output = {
         status: "selection_required" as const, resolvedFrom, candidates, choices,
         source: { url: lookup.url, retrievedAt: new Date().toISOString() },

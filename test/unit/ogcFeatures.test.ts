@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { OgcFeaturesClient } from "../../src/clients/ogcFeatures";
-import { findCollectionsForDataset, findParcelCollection } from "../../src/discovery";
+import { findCollectionsForDataset } from "../../src/discovery";
 
 const collection = {
   id: "ch.bs.strassennamen_stna",
@@ -59,6 +59,5 @@ describe("OgcFeaturesClient", () => {
       }
     ];
     expect(findCollectionsForDataset("STNA", collections)).toEqual([collection]);
-    expect(findParcelCollection(collections)?.id).toContain(".liegenschaft");
   });
 });

@@ -6,7 +6,7 @@ The MCP server contains no LLM. The ChatGPT or other MCP host decides which tool
 
 1. Call `search_api_v2` with `query: "Dufourstrasse 40"`, EPSG:2056 and geometry output.
 2. Select the exact address result and reuse its point coordinate.
-3. Call `get_property_info` with that point. The tool discovers the live parcel WFS3 collection, intersects the point, extracts its E-GRID, and returns Grundstückinfo.
+3. Call `get_property_info` with that exact point in EPSG:2056. The official key-free OEREB point service resolves candidate E-GRIDs. One unique E-GRID loads Grundstückinfo directly. If `status=selection_required`, show all `choices` labels and E-GRIDs (property form, section, parcel number) and ask the user. Only then call `get_property_info` with `ids: ["<selected E-GRID>"]`. Do not automatically prefer Liegenschaft over Baurecht or Unterbaurecht. No property details are loaded before selection.
 4. Call `search_datasets_ogc` for relevant topics such as `Strassennamen`, `Lärm`, `Bäume`, `Verkehr` or `ÖV`. It searches the weekly OGC cache and returns individual layers with match reasons.
 5. Use a result's exact `id` for feature queries. If product metadata or downloads are needed, pass its inferred `stacDatasetId` to `get_dataset_stac`. The product code is derived from the naming convention, not verified during search; an unrecognised naming pattern omits it. Multiple layers can share the same product ID. Products without OGC layers are not searchable, but can still be loaded by known STAC ID.
 6. For Point features within an air-line radius, call `query_features_ogc` with `spatialMode: "circle"`, the exact address point in EPSG:2056 and an explicit radius in meters (0–1000). Use `spatialMode: "bbox"` for polygons/lines or rectangular candidate queries; these are not circle results.
@@ -18,12 +18,24 @@ The observed V1 path for the address is:
 search_api_v2
   -> POINT (2611776.302 1266865.109), EPSG:2056
 get_property_info
-  -> point intersection in current parcel collection
-  -> E-GRID
+  -> official point lookup for candidate E-GRIDs
+  -> one unique E-GRID, or user selection followed by explicit ids
   -> parcel + buildings + addresses + land cover
 ```
 
 The same point queried against the dynamically discovered Strassennamen feature collection returns nearby street axes including Dufourstrasse.
+
+Property point resolution reuses the same resolver and choice formatting as
+`get_oereb_extract`. OGC metadata discovers the current Liegenschaft/Selbstrecht
+roles only to enrich those official candidates with exact property-form labels.
+It does not choose a parcel layer by a description score or add other E-GRIDs.
+When enrichment fails or is ambiguous, all official candidates remain visible;
+missing sections/types are disclosed, and Unterbaurecht is never guessed from a
+generic Baurecht code. The point lookup permits a one-metre capture radius and
+does not prove exact polygon containment. Address coordinates are not verified
+entrances. Other input CRSs are rejected with guidance to repeat `search_api_v2`
+using EPSG:2056; no implicit reprojection is performed. Explicit property IDs
+remain supported without a point lookup.
 
 ## Radius and answer contract
 

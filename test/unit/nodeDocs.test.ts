@@ -53,9 +53,12 @@ function mockGeoBs() {
     const url = new URL(input instanceof Request ? input.url : String(input));
     if (url.hostname === "127.0.0.1") return original(input, init);
     if (url.origin === "https://api.oereb.bs.ch") {
-      expect(url.searchParams.get("extended")).toBe("true");
       expect(new Headers(init?.headers).has("apikey")).toBe(false);
       calls.push(url.pathname);
+      if (url.pathname === "/getegrid/json/") return Response.json({ GetEGRIDResponse: [
+        { egrid: "CH776779888908", number: "1", identDN: "synthetic" }
+      ] });
+      expect(url.searchParams.get("extended")).toBe("true");
       return Response.json({ GetExtractByIdResponse: { extract: { RealEstate: { EGRID: "CH516702897010" } } } });
     }
     expect(url.origin).toBe("https://api.geo.bs.ch");

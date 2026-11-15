@@ -20,6 +20,7 @@ export function createGeoBsServer(env: Env, catalog: CatalogReader = new KvCatal
     { name: "geobs-mcp", version: "0.1.0" },
     {
       instructions:
+        "For get_property_info use an exact EPSG:2056 address point or explicit IDs. If status=selection_required, show all returned property-form choices and E-GRIDs and ask the user. Do not prefer Liegenschaft over Baurecht/Unterbaurecht. Only after selection call get_property_info with ids containing that E-GRID. " +
         "GeoBS read-only tools. Ask a short clarification before choosing an ambiguous station/place, an unspecified 'here', radius, topic or comparison criterion. Never invent a location or silently select the first of multiple addresses. Resolve addresses with search_api_v2, then use the returned exact coordinates for get_property_info or query_features_ogc. An address point is not a verified entrance: disclose this approximation. Preserve the exact center and CRS in follow-up queries; compare the echoed center with the previous response. " +
         "For OEREB public-law restrictions use get_oereb_extract with a known E-GRID or an exact search_api_v2 EPSG:2056 point. If multiple properties match, ask the user to select an E-GRID. Retain returned notices and distinguish extract creation from data updates. " + OEREB_ANSWER_RULES + " " +
         "Use search_datasets_ogc for discovery from the weekly OGC metadata cache. All terms must match; simplify a failed query once before reporting the bounded search gap. A zero result proves only that these metadata terms did not match, not that GeoBS or the world has no such data. Use exact returned id for live features and inferred stacDatasetId for get_dataset_stac metadata/downloads. " +
@@ -33,9 +34,10 @@ export function createGeoBsServer(env: Env, catalog: CatalogReader = new KvCatal
   registerSearchLocation(server, new SearchClient(env.GEOBS_API_KEY));
   registerGetDataset(server, stac, ogc);
   registerQueryFeatures(server, ogc);
-  registerGetPropertyInfo(server, new PropertyInfoClient(env.GEOBS_API_KEY), ogc);
+  const oereb = new OerebClient();
+  registerGetPropertyInfo(server, new PropertyInfoClient(env.GEOBS_API_KEY), ogc, oereb);
   registerSearchFeatureCollections(server, catalog);
-  registerGetOerebExtract(server, new OerebClient(), ogc);
+  registerGetOerebExtract(server, oereb, ogc);
   registerGetOerebPdfLink(server);
   return server;
 }
