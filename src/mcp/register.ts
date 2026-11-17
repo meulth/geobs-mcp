@@ -33,6 +33,7 @@ interface ReadOnlyTool<Input extends Shape, Output extends Record<string, unknow
   inputSchema: Input;
   outputSchema: Shape;
   example: z.input<z.ZodObject<Input>>;
+  maxOutputBytes?: number;
   execute: (input: z.output<z.ZodObject<Input>>) => Promise<Output>;
   summarize: (output: Output) => string;
 }
@@ -41,7 +42,7 @@ export function registerReadOnlyTool<
   Input extends Shape,
   Output extends Record<string, unknown>
 >(server: McpServer, tool: ReadOnlyTool<Input, Output>) {
-  const { name, execute, summarize, example, ...metadata } = tool;
+  const { name, execute, summarize, example, maxOutputBytes, ...metadata } = tool;
   const inputSchema = z.object(tool.inputSchema);
   const outputSchema = z.object(tool.outputSchema).catchall(z.json());
   server.registerTool(name, {
@@ -53,7 +54,7 @@ export function registerReadOnlyTool<
     const start = performance.now();
     try {
       const output = await execute(input);
-      const result = successResult(summarize(output), output);
+      const result = successResult(summarize(output), output, maxOutputBytes);
       recordEvent({ event: "mcp_tool", tool: name, outcome: "success",
         duration_ms: elapsed(start), output_bytes: jsonByteLength(result) });
       return result;

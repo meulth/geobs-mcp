@@ -2,12 +2,25 @@ import { describe, expect, it } from "vitest";
 import type { OgcFeaturesClient } from "../../src/clients/ogcFeatures";
 import { queryFeatures } from "../../src/tools/queryFeatures";
 import { enforceFeatureOutputLimit } from "../../src/tools/output";
-import { fitsToolOutput, jsonByteLength, successResult } from "../../src/mcp/results";
+import { fitsToolOutput, jsonByteLength, successResult, toolOutputByteLength } from "../../src/mcp/results";
 import { LIMITS } from "../../src/config";
 
 const summarize = (output: { numberReturned: number }) => `Returned ${output.numberReturned} features.`;
 
 describe("tool validation and mapping", () => {
+  it("counts the same escaped UTF-8 result for preflight and the final configurable budget", () => {
+    const output = { value: '\"ä\\\n'.repeat(40_000) };
+    const summary = "Vollständige Ausgabe: ü";
+    const bytes = toolOutputByteLength(output, summary);
+    expect(bytes).toBeGreaterThan(LIMITS.maxToolOutputBytes);
+    expect(fitsToolOutput(output, summary)).toBe(false);
+    expect(() => successResult(summary, output)).toThrow(expect.objectContaining({ code: "RESPONSE_TOO_LARGE" }));
+    expect(fitsToolOutput(output, summary, bytes)).toBe(true);
+    expect(jsonByteLength(successResult(summary, output, bytes))).toBe(bytes);
+    expect(fitsToolOutput(output, summary, bytes - 1)).toBe(false);
+    expect(() => successResult(summary, output, bytes - 1)).toThrow(expect.objectContaining({ code: "RESPONSE_TOO_LARGE" }));
+  });
+
   it("rejects ambiguous point plus bbox input before upstream calls", async () => {
     const client = { queryFeatures: async () => ({}) } as unknown as OgcFeaturesClient;
     await expect(

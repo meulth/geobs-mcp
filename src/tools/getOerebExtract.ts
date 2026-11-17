@@ -2,7 +2,8 @@ import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/server";
 import { egridSchema, oerebPointSchema, oerebExtractUrl, OerebClient, type Json } from "../clients/oereb";
 import { GeoBsError } from "../errors";
-import { fitsToolOutput } from "../mcp/results";
+import { LIMITS } from "../config";
+import { fitsToolOutput, toolOutputByteLength } from "../mcp/results";
 import { registerReadOnlyTool } from "../mcp/register";
 import type { PropertyChoiceReader } from "./oerebChoices";
 import { propertyChoiceSchema, resolvePropertyPoint } from "./propertySelection";
@@ -63,25 +64,27 @@ export async function getOerebExtract(client: OerebClient, input: unknown, choic
     egrid = egrids[0]!;
   }
   const url = oerebExtractUrl(egrid!, "json").href;
+  let response: Record<string, Json>;
   try {
-    const response = await client.getExtract(egrid!);
-    const output = {
-      status: "extract_available" as const, resolvedFrom, candidates, egrid: egrid!, response,
-      source: { url, retrievedAt: new Date().toISOString() },
-      coverage: { returnedJson: "complete_upstream_response" as const,
-        cantonalSupplement: "not_verified_complete" as const, notice: CANTONAL_SUPPLEMENT_NOTICE },
-      guidance: OEREB_ANSWER_RULES + " Cite the exact E-GRID, source and returned legal notices/status. A point-based lookup is a candidate lookup, not verified exact containment; the OEREB specification permits a one-metre capture radius. CreationDate is extract creation, UpdateDateCS concerns cadastral surveying, neither is the update date of all restrictions. Preserve dates without guessing a timezone. This is not a complete legal dossier or permission to build."
-    };
-    if (!fitsToolOutput(output, summarize(output))) {
-      throw new GeoBsError("RESPONSE_TOO_LARGE", "The complete OEREB extract exceeds the MCP output limit.");
-    }
-    return output;
+    response = await client.getExtract(egrid!);
   } catch (error) {
     if (error instanceof GeoBsError && error.code === "RESPONSE_TOO_LARGE") {
-      throw new GeoBsError("RESPONSE_TOO_LARGE", `The complete OEREB extract could not be returned within the safety limits; no fields were silently removed. Retrieve the official JSON: ${url}`);
+      throw new GeoBsError("RESPONSE_TOO_LARGE", `The official OEREB JSON exceeds the upstream input limit of ${LIMITS.maxJsonBytes} bytes; no fields were silently removed. Retrieve the official JSON: ${url}`);
     }
     throw error;
   }
+  const output = {
+    status: "extract_available" as const, resolvedFrom, candidates, egrid: egrid!, response,
+    source: { url, retrievedAt: new Date().toISOString() },
+    coverage: { returnedJson: "complete_upstream_response" as const,
+      cantonalSupplement: "not_verified_complete" as const, notice: CANTONAL_SUPPLEMENT_NOTICE },
+    guidance: OEREB_ANSWER_RULES + " Cite the exact E-GRID, source and returned legal notices/status. A point-based lookup is a candidate lookup, not verified exact containment; the OEREB specification permits a one-metre capture radius. CreationDate is extract creation, UpdateDateCS concerns cadastral surveying, neither is the update date of all restrictions. Preserve dates without guessing a timezone. This is not a complete legal dossier or permission to build."
+  };
+  const outputBytes = toolOutputByteLength(output, summarize(output));
+  if (outputBytes > LIMITS.maxOerebToolOutputBytes) {
+    throw new GeoBsError("RESPONSE_TOO_LARGE", `The official OEREB JSON was fetched successfully, but the complete MCP result (${outputBytes} bytes, including text and structured representations) exceeds the OEREB output limit of ${LIMITS.maxOerebToolOutputBytes} bytes; no fields were silently removed. Retrieve the official JSON: ${url}`);
+  }
+  return output;
 }
 
 export function registerGetOerebExtract(server: McpServer, client: OerebClient, choiceReader?: PropertyChoiceReader) {
@@ -90,6 +93,7 @@ export function registerGetOerebExtract(server: McpServer, client: OerebClient, 
     title: "Get a Basel-Stadt OEREB JSON extract",
     description: "Get public-law restrictions for one E-GRID, or resolve an exact EPSG:2056 point through the key-free OEREB API first. Resolve addresses with search_api_v2 (epsg=2056); clarify ambiguous places. Provide exactly one of egrid or point. Multiple properties require user selection, never silently choose the first. Always requests extended=true. Returns the full supplied JSON with notices and dates, without an unsolicited PDF link. " + OEREB_ANSWER_RULES,
     inputSchema: inputShape, outputSchema: outputShape,
+    maxOutputBytes: LIMITS.maxOerebToolOutputBytes,
     example: { egrid: "CH516702897010" },
     execute: input => getOerebExtract(client, input, choiceReader), summarize
   });

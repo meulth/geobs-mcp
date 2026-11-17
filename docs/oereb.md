@@ -133,10 +133,24 @@ are never forwarded. Empty HTTP 204 is a no-result response; HTML, malformed JSO
 unexpected structures and a mismatched extract E-GRID are rejected.
 
 The default upstream timeout is 15 seconds and the JSON input limit is 2 MB.
-The 250 KB MCP result limit counts both the text and structured representations.
+Complete extracts have a dedicated **500,000-byte MCP result limit**. Property
+choice lists and other tools retain the **250,000-byte limit**. Both limits
+count the complete serialized result, including its summary, JSON escaping,
+text and structured representations. They do not describe the size of the
+upstream JSON alone. The two representations remain available for client
+compatibility; legal notices, references and unknown extensions are not removed.
+
 A large extract or candidate list fails explicitly with `RESPONSE_TOO_LARGE`
-and an official source URL; no fields or choices are silently removed to claim
-a complete result. Narrow the property lookup or use the official source.
+and an official source URL. Extract errors distinguish the upstream 2 MB input
+limit from the 500,000-byte MCP output limit; an output-limit error reports the
+measured result size. No partial extract is returned as complete. Narrow the
+property lookup or use the official JSON source. A size error does not trigger
+PDF generation or add an unsolicited PDF link.
+
+When evaluating a different budget, measure the actual serialized MCP results
+for representative extracts, allow headroom, and verify acceptance in the
+target clients. A server-side byte limit does not guarantee that every client
+can accept or use a response of that size.
 
 Allow outbound HTTPS and DNS access to `api.oereb.bs.ch` before deploying on a
 restricted network. Existing GeoBS endpoints and their key configuration are

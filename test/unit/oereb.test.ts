@@ -6,6 +6,8 @@ import { getOerebPdfLink } from "../../src/tools/getOerebPdfLink";
 import { fetchJson } from "../../src/http";
 import { createGeoBsServer } from "../../src/mcp/server";
 import { withTelemetry } from "../../src/telemetry";
+import { LIMITS } from "../../src/config";
+import { jsonByteLength } from "../../src/mcp/results";
 
 const EGRID = "CH516702897010";
 const OTHER = "CH187289677283";
@@ -122,10 +124,10 @@ describe("OEREB inputs, sources and selection", () => {
   });
 
   it("does not silently shorten an oversized extract", async () => {
-    const data = { ...extract(), extra: "x".repeat(140_000) };
+    const data = { ...extract(), extra: "x".repeat(260_000) };
     const fetcher = vi.fn(async () => Response.json(data));
     await expect(getOerebExtract(new OerebClient(fetcher), { egrid: EGRID })).rejects.toMatchObject({
-      code: "RESPONSE_TOO_LARGE", message: expect.stringContaining(`EGRID=${EGRID}&extended=true`)
+      code: "RESPONSE_TOO_LARGE", message: expect.stringContaining("exceeds the OEREB output limit of 500000 bytes")
     });
   });
 
@@ -219,6 +221,38 @@ describe("OEREB transport and failure boundaries", () => {
 });
 
 describe("OEREB through the actual MCP SDK", () => {
+  it.each([
+    [140_000, undefined],
+    [260_000, "OEREB output limit of 500000 bytes"],
+    [2_000_001, "upstream input limit of 2000000 bytes"]
+  ] as const)("enforces separate extract budgets through the final MCP guard (%s characters)", async (length, errorMessage) => {
+    const data = { ...extract(), extra: "x".repeat(length), escapedUnicode: '\"ä\\\n'.repeat(100) };
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json(data)));
+    const server = createGeoBsServer({});
+    const client = new Client({ name: "oereb-budget-test", version: "1" });
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    await Promise.all([client.connect(a), server.connect(b)]);
+    try {
+      const result = await client.callTool({ name: "get_oereb_extract", arguments: { egrid: EGRID } });
+      if (errorMessage) {
+        expect(result.isError).toBe(true);
+        expect(result).not.toHaveProperty("structuredContent");
+        expect(result.content[0]).toMatchObject({ type: "text", text: expect.stringContaining(errorMessage) });
+        expect(JSON.stringify(result)).toContain("RESPONSE_TOO_LARGE");
+        expect(JSON.stringify(result)).toContain(`EGRID=${EGRID}&extended=true`);
+        expect(JSON.stringify(result)).toContain("no fields were silently removed");
+      } else {
+        expect(result.isError).not.toBe(true);
+        expect(jsonByteLength(result)).toBeGreaterThan(LIMITS.maxToolOutputBytes);
+        expect(jsonByteLength(result)).toBeLessThanOrEqual(LIMITS.maxOerebToolOutputBytes);
+        expect(result.structuredContent).toMatchObject({ response: data });
+        const texts = result.content.filter((part: any) => part.type === "text") as Array<{ text: string }>;
+        expect(JSON.parse(texts[1]!.text)).toEqual(result.structuredContent);
+        expect(JSON.stringify(result)).not.toContain("/extract/pdf/");
+      }
+    } finally { await client.close(); await server.close(); }
+  });
+
   it("preserves text/structured compatibility without forwarding the configured GeoBS key", async () => {
     const fetcher = vi.fn(async () => Response.json(extract())); vi.stubGlobal("fetch", fetcher);
     const server = createGeoBsServer({ GEOBS_API_KEY: "private-geobs-key" });

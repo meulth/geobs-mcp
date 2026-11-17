@@ -19,15 +19,19 @@ function buildResult(summary: string, output: Record<string, unknown>) {
   };
 }
 
-export function fitsToolOutput(output: Record<string, unknown>, summary = ""): boolean {
-  return jsonByteLength(buildResult(summary, output)) <= LIMITS.maxToolOutputBytes;
+export function toolOutputByteLength(output: Record<string, unknown>, summary = ""): number {
+  return jsonByteLength(buildResult(summary, output));
 }
 
-export function successResult(summary: string, output: Record<string, unknown>) {
+export function fitsToolOutput(output: Record<string, unknown>, summary = "", maxBytes: number = LIMITS.maxToolOutputBytes): boolean {
+  return toolOutputByteLength(output, summary) <= maxBytes;
+}
+
+export function successResult(summary: string, output: Record<string, unknown>, maxBytes: number = LIMITS.maxToolOutputBytes) {
   const result = buildResult(summary, output);
   // Every tool passes this final check, including tools without a reduction policy.
   // Count the full result: summary, JSON text, structured content and wrapper keys.
-  if (jsonByteLength(result) > LIMITS.maxToolOutputBytes) {
+  if (jsonByteLength(result) > maxBytes) {
     throw new GeoBsError(
       "RESPONSE_TOO_LARGE",
       "The tool response exceeds the output limit. Request fewer results or properties."

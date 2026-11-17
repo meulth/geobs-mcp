@@ -14,6 +14,8 @@ export const LIMITS = {
   maxJsonBytes: 2_000_000,
   maxWfsCollectionsBytes: 12_000_000,
   maxToolOutputBytes: 250_000,
+  // Full OEREB extracts keep both text and structured representations.
+  maxOerebToolOutputBytes: 500_000,
   maxSearchResults: 20,
   maxFeatures: 25,
   maxFeaturePages: 5,
